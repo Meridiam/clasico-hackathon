@@ -42,6 +42,9 @@ vllm_image = (
 )
 hf_cache = modal.Volume.from_name("matchroom-hf-cache", create_if_missing=True)
 
+# Sandboxes run sim.py's source directly, so they need nothing but Python.
+sandbox_image = modal.Image.debian_slim(python_version="3.12")
+
 state_dict = modal.Dict.from_name("matchroom-state", create_if_missing=True)
 cmd_queue = modal.Queue.from_name("matchroom-commands", create_if_missing=True)
 event_queue = modal.Queue.from_name("matchroom-events", create_if_missing=True)
@@ -98,7 +101,8 @@ def web():
     if os.environ.get("MATCHROOM_FANOUT") == "map":
         runner = whatif.MapRunner(rollout_fn)
     else:
-        sandbox_app = modal.App.lookup(APP_NAME, create_if_missing=True)
-        runner = whatif.SandboxRunner(sandbox_app, image)
+        sandbox_app = modal.App.lookup(f"{APP_NAME}-sandboxes", create_if_missing=True)
+        runner = whatif.SandboxRunner(sandbox_app, sandbox_image,
+                                      fallback=lambda job: rollout_fn.remote.aio(job))
     backend = server.Backend(store, lambda run_id: run_match.spawn(run_id), runner, "modal")
     return server.create_app(backend)

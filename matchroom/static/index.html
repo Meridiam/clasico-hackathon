@@ -270,13 +270,16 @@ async function runWhatIf(scenarios) {
       if (msg.type === "progress") {
         wi.results[msg.scenario] = msg.result;
         $("progress").firstElementChild.style.width = (100 * msg.done / msg.total) + "%";
-        $("wiStatus").textContent = `${msg.done}/${msg.total} batches · ${((performance.now() - t0) / 1000).toFixed(1)}s`;
+        wi.via = wi.via || {}; if (msg.via) wi.via[msg.via] = (wi.via[msg.via] || 0) + 1;
+        $("wiStatus").textContent = `${msg.done}/${msg.total} batches · ${((performance.now() - t0) / 1000).toFixed(1)}s · ` +
+          Object.entries(wi.via).map(([k, v]) => `${v} via ${k}`).join(", ");
         renderScenarios(); drawChart();
       }
       if (msg.type === "done") {
         wi.results = msg.results; wi.actual = msg.actual; wi.done = true; renderScenarios(); drawChart();
         const n = msg.results.reduce((a, r) => a + r.n, 0);
-        $("wiStatus").textContent = `${n.toLocaleString()} rest-of-match simulations in ${((performance.now() - t0) / 1000).toFixed(1)}s`;
+        $("wiStatus").textContent = `${n.toLocaleString()} rest-of-match simulations in ${((performance.now() - t0) / 1000).toFixed(1)}s` +
+          (wi.via ? " · " + Object.entries(wi.via).map(([k, v]) => `${v} batches via ${k}`).join(", ") : "");
         const f = msg.actual.final;
         $("actual").innerHTML = `<b>What actually happened:</b> ${esc(S.home.name)} ${f.home}–${f.away} ${esc(S.away.name)}. Resume to see the real managers' changes in the feed.`;
       }
