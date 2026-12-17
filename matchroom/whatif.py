@@ -97,14 +97,11 @@ class SandboxRunner:
             "python", "-c", self.script, encode_job(job),
             app=self.app, image=self.image, timeout=180,
         )
-        try:
-            out = await sb.stdout.read.aio()
-            await sb.wait.aio()
-        finally:
-            try:
-                await sb.terminate.aio()
-            except Exception:
-                pass
+        await sb.wait.aio()
+        out = await sb.stdout.read.aio()
+        if not out.strip():
+            err = await sb.stderr.read.aio()
+            raise RuntimeError(f"sandbox exited {sb.returncode} with no output: {err[-500:]}")
         return json.loads(out.strip().splitlines()[-1])
 
     async def _one(self, job: dict) -> tuple[int, dict]:

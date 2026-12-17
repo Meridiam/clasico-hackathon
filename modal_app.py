@@ -37,8 +37,8 @@ image = (
 vllm_image = (
     modal.Image.from_registry("nvidia/cuda:12.8.0-devel-ubuntu22.04", add_python="3.12")
     .entrypoint([])
-    .uv_pip_install("vllm==0.11.0", "huggingface_hub[hf_transfer]")
-    .env({"HF_HUB_ENABLE_HF_TRANSFER": "1"})
+    # transformers 5 dropped an attribute vLLM 0.11 needs, so pin below it.
+    .uv_pip_install("vllm==0.11.0", "transformers>=4.56,<5", "huggingface_hub")
 )
 hf_cache = modal.Volume.from_name("matchroom-hf-cache", create_if_missing=True)
 
