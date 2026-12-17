@@ -23,6 +23,18 @@ class LocalStore:
     def __init__(self):
         self.d: dict = {}
         self.q: queue.Queue = queue.Queue()
+        self.eq: queue.Queue = queue.Queue()
+
+    def push_event(self, ev: dict):
+        self.eq.put(ev)
+
+    def drain_events(self) -> list[dict]:
+        out = []
+        while True:
+            try:
+                out.append(self.eq.get_nowait())
+            except queue.Empty:
+                return out
 
     def get(self, key, default=None):
         return self.d.get(key, default)
@@ -43,8 +55,17 @@ class LocalStore:
 
 
 class ModalStore:
-    def __init__(self, d, q):
-        self.d, self.q = d, q
+    """Per-player numbers and the snapshot live in a Dict; match events stream through
+    a Queue (`events`), UI commands through another (`q`)."""
+
+    def __init__(self, d, q, events):
+        self.d, self.q, self.events = d, q, events
+
+    def push_event(self, ev: dict):
+        self.events.put(ev)
+
+    def drain_events(self) -> list[dict]:
+        return self.events.get_many(500, block=False)
 
     def get(self, key, default=None):
         return self.d.get(key, default)
@@ -65,6 +86,10 @@ def publish(store, rp: replay.Replay, t: float, notes: list[dict]):
         snap["events"] = sorted(snap["events"] + [n for n in notes if n["t"] <= t],
                                 key=lambda e: e["t"])[-40:]
     store.put("state", snap)
+    # Per-player numbers, keyed by player id, for anything that wants them without the snapshot.
+    store.put("players", {p["id"]: {k: p[k] for k in ("name", "minutes", "distance_km", "sprints",
+                                                      "fatigue", "risk", "pct_of_season", "flag")}
+                          for side in ("home", "away") for p in snap[side]["players"] if p["used"]})
     return snap
 
 
@@ -73,6 +98,7 @@ def reset(store, start_minute: float = 0) -> str:
     rp = replay.load()
     run_id = f"{rp.match_id}-{time.time():.3f}"
     store.drain_commands()
+    store.drain_events()
     store.put("control", dict(DEFAULT_CONTROL))
     store.put("clock", rp.start_t + start_minute * 60)
     store.put("notes", [])
@@ -86,6 +112,7 @@ def _add_note(store, rp: replay.Replay, t: float, notes: list[dict]):
     n = commentary.note(snap)
     notes.append(n)
     store.put("notes", notes)
+    store.push_event(n)
     if commentary.llm_available():
         # Upgrade the note with the model in the background so the replay never stalls.
         def upgrade():
@@ -93,6 +120,7 @@ def _add_note(store, rp: replay.Replay, t: float, notes: list[dict]):
             if text:
                 n.update(text=text, source="llm", model=commentary.LLM_LABEL)
                 store.put("notes", notes)
+                store.push_event(dict(n, update=True))
 
         threading.Thread(target=upgrade, daemon=True).start()
 
@@ -119,6 +147,9 @@ def run_loop(store, run_id: str, max_seconds: float = 3 * 3600):
         goal = any(e["type"] == "goal" and prev < e["t"] <= t for e in rp.timeline)
         if t > prev and t > rp.start_t + 60 and (int(t // step) > int(prev // step) or goal):
             _add_note(store, rp, t, notes)
+        for e in rp.timeline:
+            if prev < e["t"] <= t:
+                store.push_event(e)
         store.put("clock", t)
         publish(store, rp, t, notes)
         time.sleep(TICK_S)

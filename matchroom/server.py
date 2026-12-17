@@ -79,11 +79,13 @@ def create_app(backend: Backend) -> FastAPI:
         async def gen():
             last = None
             while True:
-                s, c = await asyncio.to_thread(lambda: (store.get("state"), store.get("control")))
+                s, c, new = await asyncio.to_thread(
+                    lambda: (store.get("state"), store.get("control"), store.drain_events()))
                 key = (s["t"], json.dumps(s["events"][-10:]), json.dumps(c))
-                if key != last:
+                if key != last or new:
                     last = key
-                    yield _sse({"state": s, "control": c, "mode": backend.label})
+                    # new_events: what came off the match-event Queue since the last push.
+                    yield _sse({"state": s, "control": c, "mode": backend.label, "new_events": new})
                 await asyncio.sleep(0.25)
 
         return StreamingResponse(gen(), media_type="text/event-stream",

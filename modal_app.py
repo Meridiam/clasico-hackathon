@@ -44,6 +44,7 @@ hf_cache = modal.Volume.from_name("matchroom-hf-cache", create_if_missing=True)
 
 state_dict = modal.Dict.from_name("matchroom-state", create_if_missing=True)
 cmd_queue = modal.Queue.from_name("matchroom-commands", create_if_missing=True)
+event_queue = modal.Queue.from_name("matchroom-events", create_if_missing=True)
 
 
 LLM_ENV = {"MATCHROOM_LLM_MODEL": LLM_MODEL, "MATCHROOM_LLM_GPU": LLM_GPU,
@@ -59,7 +60,7 @@ class Commentator:
 
         self.llm = LLM(model=LLM_MODEL, max_model_len=4096, gpu_memory_utilization=0.85,
                        enforce_eager=True)
-        self.params = SamplingParams(temperature=0.7, max_tokens=110)
+        self.params = SamplingParams(temperature=0.6, max_tokens=180)
 
     @modal.method()
     def generate(self, messages: list[dict]) -> str:
@@ -76,7 +77,7 @@ def run_match(run_id: str):
         commentator.generate.spawn([{"role": "user", "content": "Say ready."}])  # warm the GPU
         commentary.set_llm(lambda msgs: commentator.generate.remote(msgs),
                            f"{LLM_MODEL.split('/')[-1]} on Modal {LLM_GPU}")
-    engine.run_loop(engine.ModalStore(state_dict, cmd_queue), run_id)
+    engine.run_loop(engine.ModalStore(state_dict, cmd_queue, event_queue), run_id)
 
 
 @app.function(image=image, cpu=1.0, timeout=300)
@@ -93,7 +94,7 @@ def rollout_fn(job: dict) -> dict:
 def web():
     from matchroom import engine, server, whatif
 
-    store = engine.ModalStore(state_dict, cmd_queue)
+    store = engine.ModalStore(state_dict, cmd_queue, event_queue)
     if os.environ.get("MATCHROOM_FANOUT") == "map":
         runner = whatif.MapRunner(rollout_fn)
     else:

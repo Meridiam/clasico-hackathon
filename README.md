@@ -16,6 +16,16 @@ Sandbox.
 
 Data: [SkillCorner Open Data](https://github.com/SkillCorner/opendata) (MIT licence).
 
+## How it maps to Modal's brief
+
+| Modal's step | What we do | Where |
+| --- | --- | --- |
+| **Take in the feed** (a job that steps your simulation or polls a feed) | `run_match`, a Modal Function, steps a real SkillCorner match forward every half second (10x speed by default) | `modal_app.run_match`, `matchroom/engine.py` |
+| **Keep the match state** (events in a Queue, per-player numbers in a Dict) | Goals, shots, subs, fatigue flags, injury-risk alerts, tactics shifts and LLM notes go into the `matchroom-events` Queue; per-player numbers and the live snapshot sit in the `matchroom-state` Dict | `matchroom/engine.py` (`ModalStore`) |
+| **Turn it into insights** (an LLM you serve yourself) | Qwen2.5-3B-Instruct on vLLM on a Modal L4 writes live tactical commentary; fatigue vs season baseline, injury-risk and tactics signals come from the tracking | `modal_app.Commentator`, `matchroom/commentary.py`, `matchroom/replay.py` |
+| **Show it live** (FastAPI streaming) | `/api/stream` pushes each snapshot plus the new Queue events to the dashboard; `/api/whatif` streams results as they land | `matchroom/server.py` |
+| **Plus: Sandboxes** | "What if?" fans out each batch of rest-of-match simulations into its own Modal Sandbox | `matchroom/whatif.py` (`SandboxRunner`) |
+
 ## Run it locally (no Modal account needed)
 
 ```bash

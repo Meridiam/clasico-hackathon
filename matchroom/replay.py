@@ -90,7 +90,7 @@ class Replay:
             fatigue = min(100.0, 30 * mins / 90 + 220 * drop)
             out.update(fatigue=round(fatigue, 1), pct_of_season=round(100 * r_dist),
                        hsr_pct=round(100 * r_hsr), sprint_pct=round(100 * r_spr))
-            out["flag"] = mins >= 15 and r_dist < 1 - FLAG_DROP
+            out["flag"] = mins >= 15 and r_dist < 1 - FLAG_DROP and fatigue >= 50
             # Risk proxy: fatigued legs still being asked to sprint a lot.
             out["risk"] = round(max(0.0, min(1.0, (fatigue - 40) / 50)) *
                                 min(1.0, 0.35 + 0.45 * r_spr), 3)
@@ -167,10 +167,30 @@ class Replay:
                 pm = self.player_metrics(p, t)
                 if pm["flag"]:
                     tl.append({"t": t, "type": "fatigue", "team": p["side"], "player": p["id"],
-                               "text": f"#{p['num']} {p['name']} ({team_name[p['side']]}) is running "
-                                       f"{100 - pm['pct_of_season']}% below his season level over the "
-                                       f"last {RECENT_MIN} min ({pm['distance_km']} km, "
-                                       f"{pm['sprints']} sprints so far)."})
+                               "text": f"FATIGUE · #{p['num']} {p['name']} ({team_name[p['side']]}): "
+                                       f"over the last {RECENT_MIN} min he's covering {pm['pct_of_season']}% of "
+                                       f"his season metres per minute and {pm.get('hsr_pct', 0)}% of his "
+                                       f"high-speed running. A sustained drop like this after {pm['minutes']} min "
+                                       f"is the typical sign of tiring legs. "
+                                       f"Fatigue score {pm['fatigue']:.0f}/100."})
+                    break
+        # Injury-risk alerts: first minute a player's risk proxy crosses 0.6.
+        for p in self.players:
+            if p["pos"] == "GK" or p["start"] is None:
+                continue
+            for m in range(15, self.n_min + 1):
+                t = m * 60.0
+                if not self.on_pitch(p, t - 1):
+                    continue
+                pm = self.player_metrics(p, t)
+                if pm["risk"] > 0.6:
+                    tl.append({"t": t, "type": "risk", "team": p["side"], "player": p["id"],
+                               "text": f"INJURY RISK · #{p['num']} {p['name']} ({team_name[p['side']]}): "
+                                       f"fatigue {pm['fatigue']:.0f}/100 (running at {pm['pct_of_season']}% "
+                                       f"of his season level) yet still sprinting at {pm.get('sprint_pct', 0)}% "
+                                       f"of his normal rate ({pm['sprints']} sprints so far). Max-speed "
+                                       f"efforts on tired legs are the classic hamstring-strain pattern; "
+                                       f"consider taking him off."})
                     break
         # Tactics: when a team's dominant defensive block changes.
         for side in ("home", "away"):
@@ -179,9 +199,21 @@ class Replay:
                 blk = self.dominant_block(side, m * 60.0)
                 if blk and blk != last:
                     if last is not None:
+                        sh = self.block_share(side, m * 60.0, 10)
+                        other = "away" if side == "home" else "home"
+                        mom = self.d["momentum"][max(0, m - 10):m]
+                        own = sum(r[0 if side == "home" else 1] for r in mom)
+                        opp = sum(r[1 if side == "home" else 0] for r in mom)
+                        h, a = self.score(m * 60.0)
+                        diff = (h - a) if side == "home" else (a - h)
+                        why = ("protecting a lead" if diff > 0 else "chasing the game" if diff < 0
+                               else "with the score level")
                         tl.append({"t": m * 60.0, "type": "tactic", "team": side,
-                                   "text": f"{team_name[side]} have shifted from a {BLOCK_LABEL[last]} "
-                                           f"to a {BLOCK_LABEL[blk]} out of possession."})
+                                   "text": f"TACTICS · {team_name[side]} have moved from a {BLOCK_LABEL[last]} "
+                                           f"to a {BLOCK_LABEL[blk]} out of possession, {why}: "
+                                           f"{sh[blk] * 100:.0f}% of their defending in the last 10 min. "
+                                           f"Threat created in that spell: {team_name[side]} {own:+.2f} v "
+                                           f"{team_name[other]} {opp:+.2f} (possession value)."})
                     last = blk
         tl.sort(key=lambda e: e["t"])
         return tl
