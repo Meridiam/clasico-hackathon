@@ -4,7 +4,8 @@
     modal deploy modal_app.py    # stable URL
 
 Pieces:
-- run_match: a long-running Function that steps the sim and writes state to a Modal Dict.
+- run_match: a long-running Function that replays a real match (SkillCorner tracking)
+  and writes a live snapshot to a Modal Dict every half second.
 - web: FastAPI (dashboard + SSE streams), stateless, reads the Dict.
 - what-if: each rollout batch runs in its own Modal Sandbox (set MATCHROOM_FANOUT=map
   to use rollout_fn.map instead).
@@ -22,7 +23,8 @@ app = modal.App(APP_NAME)
 image = (
     modal.Image.debian_slim(python_version="3.12")
     .pip_install("fastapi[standard]==0.115.*")
-    .add_local_python_source("matchroom")
+    # The whole package dir, so the dashboard HTML and replay data ship too.
+    .add_local_dir("matchroom", "/root/matchroom", ignore=["**/__pycache__/**"])
 )
 
 state_dict = modal.Dict.from_name("matchroom-state", create_if_missing=True)

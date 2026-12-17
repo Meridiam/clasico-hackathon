@@ -9,19 +9,22 @@
           --accent:#f0b429; --good:#3fb950; --bad:#f85149; }
   * { box-sizing:border-box; }
   body { margin:0; font:14px/1.4 system-ui, -apple-system, Segoe UI, sans-serif; background:var(--bg); color:var(--text); }
-  header { display:flex; align-items:center; gap:16px; padding:10px 16px; border-bottom:1px solid var(--line); }
+  header { display:flex; align-items:center; gap:14px; padding:10px 16px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
   header h1 { font-size:16px; margin:0; font-weight:600; }
-  .score { font-size:22px; font-weight:700; letter-spacing:.5px; }
-  .clock { color:var(--accent); font-weight:700; font-variant-numeric:tabular-nums; }
-  .mode { margin-left:auto; color:var(--muted); font-size:12px; }
-  button { background:#21262d; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px 10px; cursor:pointer; font:inherit; }
+  .score { font-size:20px; font-weight:700; }
+  .score .sw { display:inline-block; width:10px; height:10px; border-radius:2px; margin:0 4px; }
+  .clock { color:var(--accent); font-weight:700; font-variant-numeric:tabular-nums; min-width:40px; }
+  .mode { margin-left:auto; color:var(--muted); font-size:12px; text-align:right; }
+  button, select { background:#21262d; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px 10px; cursor:pointer; font:inherit; }
   button:hover { border-color:#58a6ff; }
   button.primary { background:var(--accent); color:#111; border-color:var(--accent); font-weight:600; }
-  main { display:grid; grid-template-columns: minmax(420px,1.25fr) minmax(360px,1fr); gap:12px; padding:12px; }
+  button.on { border-color:var(--accent); color:var(--accent); }
+  main { display:grid; grid-template-columns: minmax(440px,1.2fr) minmax(380px,1fr); gap:12px; padding:12px; }
   .panel { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px; }
-  .panel h2 { font-size:13px; text-transform:uppercase; letter-spacing:.6px; color:var(--muted); margin:0 0 8px; }
+  .panel h2 { font-size:13px; text-transform:uppercase; letter-spacing:.6px; color:var(--muted); margin:0 0 8px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .panel h2 .muted { text-transform:none; letter-spacing:0; }
   canvas { width:100%; display:block; }
-  #feed { height:220px; overflow-y:auto; font-size:13px; }
+  #feed { height:240px; overflow-y:auto; font-size:13px; }
   #feed div { padding:3px 0; border-bottom:1px solid #1f252e; }
   #feed .goal { color:var(--accent); font-weight:600; }
   #feed .fatigue { color:#ffa657; }
@@ -29,20 +32,23 @@
   #feed .sub, #feed .tactic { color:#d2a8ff; }
   .min { color:var(--muted); display:inline-block; width:34px; }
   table { width:100%; border-collapse:collapse; font-size:12px; }
-  td, th { padding:2px 4px; text-align:left; }
+  td, th { padding:2px 4px; text-align:left; white-space:nowrap; }
   th { color:var(--muted); font-weight:500; }
-  .bar { height:8px; background:#21262d; border-radius:4px; overflow:hidden; width:90px; }
+  tr.off td { color:#555d68; }
+  .bar { height:8px; background:#21262d; border-radius:4px; overflow:hidden; width:70px; display:inline-block; vertical-align:middle; }
   .bar span { display:block; height:100%; }
   .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
   .scen { display:flex; align-items:center; gap:8px; padding:4px 0; border-bottom:1px solid #1f252e; }
   .scen .sw { width:12px; height:12px; border-radius:2px; flex:none; }
   .scen .lab { flex:1; }
-  .scen .wdl { font-variant-numeric:tabular-nums; color:var(--muted); width:200px; white-space:nowrap; text-align:right; }
+  .scen .wdl { font-variant-numeric:tabular-nums; color:var(--muted); white-space:nowrap; }
   .scen .wdl b { color:var(--text); }
   #progress { height:6px; background:#21262d; border-radius:3px; overflow:hidden; margin:6px 0; }
   #progress span { display:block; height:100%; width:0; background:var(--accent); transition:width .2s; }
   .muted { color:var(--muted); font-size:12px; }
   .stack > * + * { margin-top:12px; }
+  #actual { margin-top:6px; font-size:13px; }
+  input[type=range] { width:160px; vertical-align:middle; }
 </style>
 </head>
 <body>
@@ -52,20 +58,22 @@
   <span class="clock" id="clock">0'</span>
   <div class="row">
     <button id="pauseBtn">Pause</button>
-    <label class="muted">speed
-      <select id="speed">
-        <option value="4">slow</option><option value="2" selected>normal</option>
-        <option value="0.7">fast</option><option value="0.25">very fast</option>
-      </select></label>
-    <button id="restartBtn">New match</button>
+    <select id="speed" title="Replay speed">
+      <option value="1">1×</option><option value="5">5×</option><option value="10" selected>10×</option>
+      <option value="30">30×</option><option value="60">60×</option>
+    </select>
+    <label class="muted">jump to <input id="seek" type="range" min="0" max="95" value="0"> <span id="seekLbl">0'</span></label>
+    <button id="restartBtn">Restart</button>
   </div>
   <span class="mode" id="mode"></span>
 </header>
 <main>
   <div class="stack">
     <div class="panel">
-      <h2>Pitch · dots shaded by fatigue</h2>
+      <h2>Live tracking replay <span class="muted">fill = fatigue · orange ring = running 15%+ below season level · red ring = injury-risk flag</span></h2>
       <canvas id="pitch" width="1050" height="680"></canvas>
+      <canvas id="momentum" width="1050" height="110" style="margin-top:6px"></canvas>
+      <div class="muted">Threat added per minute (SkillCorner possession value), last 30 min. Up = <span id="momH"></span>, down = <span id="momA"></span>.</div>
     </div>
     <div class="panel">
       <h2>Commentary</h2>
@@ -75,6 +83,10 @@
   <div class="stack">
     <div class="panel">
       <h2>What if…? <span class="muted" id="wiStatus"></span></h2>
+      <div class="row" style="margin-bottom:6px">
+        <span class="muted">Manage</span>
+        <button id="sideHome" class="on"></button><button id="sideAway"></button>
+      </div>
       <div id="scenarios"></div>
       <div class="row" style="margin-top:8px">
         <label class="muted">rollouts per option <input id="rollouts" type="number" value="400" min="50" max="5000" step="50" style="width:70px"></label>
@@ -82,18 +94,21 @@
       </div>
       <div id="progress"><span></span></div>
       <canvas id="chart" width="700" height="300"></canvas>
-      <div class="muted">Line = chance the home side is ahead at each remaining minute; legend shows final win / draw / loss.</div>
+      <div class="muted">Lines = chance your side is ahead at each remaining minute. White dotted = what actually happened.</div>
+      <div id="actual"></div>
     </div>
     <div class="panel">
-      <h2 id="teamTitle">Home squad</h2>
+      <h2 id="teamTitle">Squad</h2>
       <table id="squad"></table>
     </div>
   </div>
 </main>
 <script>
 const COLORS = ["#8b949e", "#f0b429", "#58a6ff", "#3fb950", "#f778ba", "#a371f7", "#ff7b72"];
-let S = null, C = null, WHATIFS = [], lastEventKey = "", wi = null;
+let S = null, C = null, prevS = null, snapAt = 0, lastEventKey = "", wi = null, side = "home";
 const $ = id => document.getElementById(id);
+const pct = v => (100 * v).toFixed(0) + "%";
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
 function fatColor(f) { // green -> amber -> red
   const t = Math.min(1, f / 100);
@@ -102,68 +117,100 @@ function fatColor(f) { // green -> amber -> red
   return `rgb(${r},${g},70)`;
 }
 
+// Pitch, interpolating between snapshots so the replay moves smoothly.
 function drawPitch() {
-  const cv = $("pitch"), x = cv.getContext("2d"), W = cv.width, H = cv.height;
+  const cv = $("pitch"), x = cv.getContext("2d"), W = cv.width, H = cv.height, M = 15;
   x.fillStyle = "#1d6b34"; x.fillRect(0, 0, W, H);
-  for (let i = 0; i < 10; i++) { if (i % 2) { x.fillStyle = "#1a6230"; x.fillRect(i * W / 10, 0, W / 10, H); } }
+  for (let i = 0; i < 10; i++) if (i % 2) { x.fillStyle = "#1a6230"; x.fillRect(i * W / 10, 0, W / 10, H); }
   x.strokeStyle = "rgba(255,255,255,.7)"; x.lineWidth = 3;
-  x.strokeRect(15, 15, W - 30, H - 30);
-  x.beginPath(); x.moveTo(W / 2, 15); x.lineTo(W / 2, H - 15); x.stroke();
-  x.beginPath(); x.arc(W / 2, H / 2, 90, 0, 7); x.stroke();
-  x.strokeRect(15, H / 2 - 200, 165, 400); x.strokeRect(W - 180, H / 2 - 200, 165, 400);
+  x.strokeRect(M, M, W - 2 * M, H - 2 * M);
+  x.beginPath(); x.moveTo(W / 2, M); x.lineTo(W / 2, H - M); x.stroke();
+  x.beginPath(); x.arc(W / 2, H / 2, 87, 0, 7); x.stroke();
+  const pw = (W - 2 * M) / 105, box = 40.3 * pw;
+  x.strokeRect(M, H / 2 - box / 2, 16.5 * pw, box); x.strokeRect(W - M - 16.5 * pw, H / 2 - box / 2, 16.5 * pw, box);
   if (!S) return;
-  for (const side of ["home", "away"]) {
-    const t = S[side];
-    for (const p of t.players.filter(p => p.on_pitch)) {
-      const px = side === "home" ? p.x : 1 - p.x, py = side === "home" ? p.y : 1 - p.y;
-      const cx = 15 + px * (W - 30), cy = 15 + py * (H - 30);
-      x.beginPath(); x.arc(cx, cy, 20, 0, 7);
-      x.fillStyle = fatColor(p.fatigue); x.fill();
+  const [L, Wd] = S.pitch, sx = (W - 2 * M) / L, sy = (H - 2 * M) / Wd;
+  const k = Math.min(1, (performance.now() - snapAt) / 500);
+  const prev = {};
+  if (prevS) for (const s of ["home", "away"]) for (const p of prevS[s].players) prev[p.id] = p;
+  const P = (px, py) => [M + (px + L / 2) * sx, M + (Wd / 2 - py) * sy];
+  for (const s of ["home", "away"]) {
+    const t = S[s];
+    for (const p of t.players) {
+      if (!p.on_pitch || p.x == null) continue;
+      const q = prev[p.id]; let px = p.x, py = p.y;
+      if (q && q.x != null && Math.hypot(q.x - p.x, q.y - p.y) < 25) { px = q.x + (p.x - q.x) * k; py = q.y + (p.y - q.y) * k; }
+      const [cx, cy] = P(px, py);
+      if (p.risk > 0.6 || p.flag) { x.beginPath(); x.arc(cx, cy, 25, 0, 7); x.strokeStyle = p.risk > 0.6 ? "#f85149" : "#ffa657"; x.lineWidth = 4; x.stroke(); }
+      x.beginPath(); x.arc(cx, cy, 18, 0, 7); x.fillStyle = fatColor(p.fatigue); x.fill();
       x.lineWidth = 5; x.strokeStyle = t.color; x.stroke();
-      if (p.risk > 0.6) { x.beginPath(); x.arc(cx, cy, 27, 0, 7); x.strokeStyle = "#f85149"; x.lineWidth = 3; x.stroke(); }
-      x.fillStyle = "#111"; x.font = "bold 18px system-ui"; x.textAlign = "center"; x.textBaseline = "middle";
+      x.fillStyle = "#111"; x.font = "bold 16px system-ui"; x.textAlign = "center"; x.textBaseline = "middle";
       x.fillText(p.num, cx, cy + 1);
     }
   }
-  const b = S.ball, bx = 15 + b.x * (W - 30), by = 15 + b.y * (H - 30);
-  x.beginPath(); x.arc(bx, by, 9, 0, 7); x.fillStyle = "#fff"; x.fill(); x.strokeStyle = "#000"; x.lineWidth = 2; x.stroke();
+  if (S.ball.x != null) {
+    const [bx, by] = P(S.ball.x, S.ball.y);
+    x.beginPath(); x.arc(bx, by, 8, 0, 7); x.fillStyle = "#fff"; x.fill(); x.strokeStyle = "#000"; x.lineWidth = 2; x.stroke();
+  }
+}
+function animate() { drawPitch(); requestAnimationFrame(animate); }
+
+function drawMomentum() {
+  const cv = $("momentum"), x = cv.getContext("2d"), W = cv.width, H = cv.height;
+  x.clearRect(0, 0, W, H); x.fillStyle = "#11161d"; x.fillRect(0, 0, W, H);
+  if (!S) return;
+  const m = S.momentum, n = 30, bw = W / n, mid = H / 2, sc = (H / 2 - 6) / 0.12;
+  x.strokeStyle = "#2a313c"; x.beginPath(); x.moveTo(0, mid); x.lineTo(W, mid); x.stroke();
+  m.forEach((r, i) => {
+    const px = (n - m.length + i) * bw + 2;
+    const hh = Math.min(mid - 2, Math.max(0, r.home_epv) * sc), ah = Math.min(mid - 2, Math.max(0, r.away_epv) * sc);
+    x.fillStyle = S.home.color; x.fillRect(px, mid - hh, bw - 4, hh);
+    x.fillStyle = S.away.color; x.fillRect(px, mid, bw - 4, ah);
+  });
+  x.fillStyle = "#8b949e"; x.font = "12px system-ui"; x.fillText(m.length ? m[0].minute + "'" : "", 4, H - 4);
 }
 
 function renderState() {
   const h = S.home, a = S.away;
-  $("score").textContent = `${h.name} ${h.goals} – ${a.goals} ${a.name}`;
-  $("clock").textContent = S.finished ? "FT" : `${S.minute}'`;
+  $("score").innerHTML = `<span class="sw" style="background:${h.color}"></span>${esc(h.name)} ${h.goals} – ${a.goals} ${esc(a.name)}<span class="sw" style="background:${a.color}"></span>`;
+  $("clock").textContent = S.finished ? "FT" : S.clock;
   $("pauseBtn").textContent = C && C.paused ? "Resume" : "Pause";
+  $("sideHome").textContent = h.name; $("sideAway").textContent = a.name;
+  $("momH").textContent = h.name; $("momA").textContent = a.name;
+  if (document.activeElement !== $("seek")) { $("seek").value = S.minute; $("seekLbl").textContent = S.minute + "'"; }
   const ek = S.events.length + ":" + (S.events.at(-1)?.text || "");
   if (ek !== lastEventKey) {
     lastEventKey = ek;
     $("feed").innerHTML = S.events.slice().reverse().map(e =>
-      `<div class="${e.type}"><span class="min">${e.minute}'</span>${escapeHtml(e.text)}${e.source === "llm" ? " ✦" : ""}</div>`).join("");
+      `<div class="${e.type}"><span class="min">${Math.floor(e.t / 60)}'</span>${esc(e.text)}${e.source === "llm" ? " ✦" : ""}</div>`).join("");
   }
-  $("teamTitle").textContent = `${h.name} on the pitch · subs left ${h.subs_left} · ${["low block","mid block","high press"][h.press]}`;
-  const ps = h.players.filter(p => p.on_pitch).sort((p, q) => q.fatigue - p.fatigue);
-  $("squad").innerHTML = `<tr><th>#</th><th>Player</th><th>Pos</th><th>km</th><th>Spr</th><th>Fatigue</th><th>Risk</th><th></th></tr>` +
-    ps.map(p => `<tr><td>${p.num}</td><td>${escapeHtml(p.name)}</td><td>${p.pos}</td><td>${p.distance_km.toFixed(1)}</td><td>${p.sprints}</td>
-      <td><div class="bar"><span style="width:${p.fatigue}%;background:${fatColor(p.fatigue)}"></span></div></td>
-      <td>${p.risk > 0.6 ? "⚠ " : ""}${(p.risk * 100).toFixed(0)}%</td>
-      <td>${p.pos !== "GK" && h.subs_left ? `<button data-sub="${p.id}">Sub</button>` : ""}</td></tr>`).join("");
-  drawPitch();
-  if (!wi || wi.done) renderScenarios();
+  const t = S[side];
+  $("teamTitle").textContent = `${t.name}${t.block ? " · defending in a " + t.block : ""}`;
+  const ps = t.players.filter(p => p.used).sort((p, q) => (q.on_pitch - p.on_pitch) || (q.fatigue - p.fatigue));
+  $("squad").innerHTML = `<tr><th>#</th><th>Player</th><th>Pos</th><th>Min</th><th>km</th><th>Spr</th><th title="Running rate over the last 10 min vs this player's season average">vs season</th><th>Fatigue</th><th>Risk</th></tr>` +
+    ps.map(p => `<tr class="${p.on_pitch ? "" : "off"}"><td>${p.num}</td><td title="baseline: ${esc(p.baseline_source)}">${esc(p.name)}</td><td>${p.role}</td><td>${p.minutes}</td><td>${p.distance_km.toFixed(1)}</td><td>${p.sprints}</td>
+      <td>${p.pct_of_season == null ? "–" : `<span style="color:${p.pct_of_season < 85 ? "#ffa657" : "inherit"}">${p.pct_of_season}%</span>`}</td>
+      <td><div class="bar"><span style="width:${p.fatigue}%;background:${fatColor(p.fatigue)}"></span></div> ${p.fatigue.toFixed(0)}</td>
+      <td>${p.risk > 0.6 ? "⚠ " : ""}${(p.risk * 100).toFixed(0)}%</td></tr>`).join("");
+  drawMomentum();
 }
 
-function escapeHtml(s) { return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+// What-if.
+function persp(r) { // results are from the home side's view; flip for the away side
+  if (!r) return null;
+  if (side === "home") return {w: r.p_win, d: r.p_draw, l: r.p_loss, curve: r.curve_ahead};
+  return {w: r.p_loss, d: r.p_draw, l: r.p_win, curve: r.curve_ahead.map((v, i) => 1 - v - r.curve_level[i])};
+}
 
 function renderScenarios() {
-  const list = wi && wi.labels ? wi.scenarios : WHATIFS;
-  $("scenarios").innerHTML = list.map((s, i) => {
-    const r = wi && wi.results && wi.results[i];
-    const wdl = r ? `<b>${pct(r.p_win)}</b> W · ${pct(r.p_draw)} D · ${pct(r.p_loss)} L` : "";
-    const apply = r && s.iv.type !== "none" ? `<button data-apply="${i}">Apply</button>` : "";
+  if (!wi) { $("scenarios").innerHTML = `<div class="muted">Pause the match and simulate the rest of it for a few options: hold, sub the most fatigued players, press higher or sit deeper.</div>`; return; }
+  $("scenarios").innerHTML = wi.scenarios.map((s, i) => {
+    const r = persp(wi.results[i]);
+    const wdl = r ? `<b>${pct(r.w)}</b> W · ${pct(r.d)} D · ${pct(r.l)} L` : "…";
     return `<div class="scen"><span class="sw" style="background:${COLORS[i % COLORS.length]}"></span>
-      <span class="lab">${escapeHtml(s.label)}</span><span class="wdl">${wdl}</span>${apply}</div>`;
+      <span class="lab">${esc(s.label)}</span><span class="wdl">${wdl}</span></div>`;
   }).join("");
 }
-const pct = v => (100 * v).toFixed(0) + "%";
 
 function drawChart() {
   const cv = $("chart"), x = cv.getContext("2d"), W = cv.width, H = cv.height, L = 40, B = 26, T = 10, R = 10;
@@ -173,35 +220,32 @@ function drawChart() {
     const y = T + (1 - v) * (H - T - B);
     x.beginPath(); x.moveTo(L, y); x.lineTo(W - R, y); x.stroke(); x.fillText(pct(v), 4, y + 4);
   }
-  if (!wi || !wi.results) { x.fillText("Pause & simulate to compare options", L + 10, H / 2); return; }
-  const m0 = wi.minute, span = 90 - m0;
-  for (let m = m0; m <= 90; m += Math.max(5, Math.ceil(span / 8 / 5) * 5)) {
-    const px = L + (m - m0) / Math.max(1, span) * (W - L - R); x.fillText(m + "'", px - 8, H - 8);
-  }
-  wi.results.forEach((r, i) => {
-    if (!r) return;
+  if (!wi || wi.minute == null) { x.fillText("Pause & simulate to compare options", L + 10, H / 2); return; }
+  const m0 = wi.minute, span = 90 - m0, X = k => L + k / Math.max(1, span) * (W - L - R), Y = v => T + (1 - v) * (H - T - B);
+  for (let m = m0; m <= 90; m += Math.max(5, Math.ceil(span / 8 / 5) * 5)) x.fillText(m + "'", X(m - m0) - 8, H - 8);
+  wi.results.forEach((r0, i) => {
+    const r = persp(r0); if (!r) return;
     x.strokeStyle = COLORS[i % COLORS.length]; x.lineWidth = i === 0 ? 2 : 3; x.setLineDash(i === 0 ? [6, 4] : []);
-    x.beginPath();
-    r.curve_ahead.forEach((v, k) => {
-      const px = L + k / Math.max(1, span) * (W - L - R), py = T + (1 - v) * (H - T - B);
-      k ? x.lineTo(px, py) : x.moveTo(px, py);
-    });
-    x.stroke(); x.setLineDash([]);
+    x.beginPath(); r.curve.forEach((v, k) => k ? x.lineTo(X(k), Y(v)) : x.moveTo(X(k), Y(v))); x.stroke(); x.setLineDash([]);
   });
+  if (wi.actual) {
+    const sgn = side === "home" ? 1 : -1;
+    x.strokeStyle = "#fff"; x.lineWidth = 2; x.setLineDash([2, 3]); x.beginPath();
+    wi.actual.diff.forEach((d, k) => { const v = sgn * d > 0 ? 1 : 0; k ? x.lineTo(X(k), Y(v)) : x.moveTo(X(k), Y(v)); });
+    x.stroke(); x.setLineDash([]);
+  }
 }
 
 async function post(url, body) {
-  const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
-  return r;
+  return fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
 }
 
 async function runWhatIf() {
-  const scenarios = WHATIFS.slice();
-  wi = {scenarios, results: scenarios.map(() => null), done: false, minute: S.minute};
-  $("runBtn").disabled = true; $("progress").firstElementChild.style.width = "0";
+  wi = {scenarios: [], results: [], done: false, minute: null};
+  $("runBtn").disabled = true; $("progress").firstElementChild.style.width = "0"; $("actual").textContent = "";
   renderScenarios(); drawChart();
   const t0 = performance.now();
-  const r = await post("/api/whatif", {scenarios, rollouts: +$("rollouts").value});
+  const r = await post("/api/whatif", {side, rollouts: +$("rollouts").value});
   const reader = r.body.getReader(), dec = new TextDecoder(); let buf = "";
   while (true) {
     const {value, done} = await reader.read(); if (done) break;
@@ -211,41 +255,52 @@ async function runWhatIf() {
       const line = buf.slice(0, i); buf = buf.slice(i + 2);
       if (!line.startsWith("data: ")) continue;
       const msg = JSON.parse(line.slice(6));
-      if (msg.type === "start") { wi.labels = msg.labels; wi.minute = msg.minute; $("wiStatus").textContent = `${msg.jobs} batches on ${msg.runner}…`; }
+      if (msg.type === "start") {
+        wi.scenarios = msg.scenarios; wi.results = msg.scenarios.map(() => null); wi.minute = msg.minute;
+        $("wiStatus").textContent = `${msg.jobs} batches on ${msg.runner}…`; renderScenarios(); drawChart();
+      }
       if (msg.type === "progress") {
         wi.results[msg.scenario] = msg.result;
         $("progress").firstElementChild.style.width = (100 * msg.done / msg.total) + "%";
         $("wiStatus").textContent = `${msg.done}/${msg.total} batches · ${((performance.now() - t0) / 1000).toFixed(1)}s`;
         renderScenarios(); drawChart();
       }
-      if (msg.type === "done") { wi.results = msg.results; wi.done = true; renderScenarios(); drawChart();
+      if (msg.type === "done") {
+        wi.results = msg.results; wi.actual = msg.actual; wi.done = true; renderScenarios(); drawChart();
         const n = msg.results.reduce((a, r) => a + r.n, 0);
-        $("wiStatus").textContent = `${n.toLocaleString()} matches simulated in ${((performance.now() - t0) / 1000).toFixed(1)}s`; }
+        $("wiStatus").textContent = `${n.toLocaleString()} rest-of-match simulations in ${((performance.now() - t0) / 1000).toFixed(1)}s`;
+        const f = msg.actual.final;
+        $("actual").innerHTML = `<b>What actually happened:</b> ${esc(S.home.name)} ${f.home}–${f.away} ${esc(S.away.name)}. Resume to see the real managers' changes in the feed.`;
+      }
     }
   }
   $("runBtn").disabled = false;
 }
 
-document.addEventListener("click", async e => {
-  const t = e.target;
-  if (t.dataset.sub) await post("/api/intervene", {iv: {type: "sub", team: "home", out: t.dataset.sub}});
-  if (t.dataset.apply) {
-    await post("/api/intervene", {iv: wi.scenarios[+t.dataset.apply].iv});
-    await post("/api/control", {action: "resume"}); wi = null; drawChart();
-  }
-});
+function setSide(s) {
+  side = s; $("sideHome").classList.toggle("on", s === "home"); $("sideAway").classList.toggle("on", s === "away");
+  if (S) renderState(); renderScenarios(); drawChart();
+}
+$("sideHome").onclick = () => setSide("home");
+$("sideAway").onclick = () => setSide("away");
 $("pauseBtn").onclick = () => post("/api/control", {action: C && C.paused ? "resume" : "pause"});
-$("restartBtn").onclick = () => { wi = null; drawChart(); post("/api/control", {action: "restart"}); };
+$("restartBtn").onclick = () => { wi = null; renderScenarios(); drawChart(); post("/api/control", {action: "restart"}); };
 $("speed").onchange = e => post("/api/control", {action: "speed", value: +e.target.value});
+$("seek").oninput = e => $("seekLbl").textContent = e.target.value + "'";
+$("seek").onchange = e => { wi = null; renderScenarios(); drawChart(); prevS = null; post("/api/control", {action: "seek", value: +e.target.value}); };
 $("runBtn").onclick = runWhatIf;
 
 function connect() {
   const es = new EventSource("/api/stream");
-  es.onmessage = ev => { const d = JSON.parse(ev.data); S = d.state; C = d.control; WHATIFS = d.whatifs;
-    $("mode").textContent = d.mode === "modal" ? "running on Modal" : "running locally"; renderState(); };
+  es.onmessage = ev => {
+    const d = JSON.parse(ev.data);
+    prevS = S; S = d.state; C = d.control; snapAt = performance.now();
+    $("mode").innerHTML = (d.mode === "modal" ? "running on Modal" : "running locally") + "<br>data: SkillCorner Open Data";
+    renderState();
+  };
   es.onerror = () => { es.close(); setTimeout(connect, 1500); };
 }
-drawPitch(); drawChart(); connect();
+renderScenarios(); drawChart(); connect(); animate();
 </script>
 </body>
 </html>

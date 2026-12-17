@@ -1,19 +1,21 @@
 """The live match loop, written against a tiny Store interface.
 
-Locally the store is an in-memory dict + queue. On Modal it is a modal.Dict
-(match state, controls) plus a modal.Queue (commands from the UI), and the loop
-runs in its own Modal Function so the web endpoint stays stateless.
+The "live feed" is a real match replayed from SkillCorner tracking. A loop
+advances the match clock and publishes a snapshot to the store. Locally the
+store is an in-memory dict + queue; on Modal it is a modal.Dict (snapshot,
+controls) plus a modal.Queue (seek commands), and the loop runs in its own
+Modal Function so the web endpoint stays stateless.
 """
 
 from __future__ import annotations
 
 import queue
-import random
 import time
 
-from . import commentary, sim
+from . import commentary, replay
 
-DEFAULT_CONTROL = {"paused": False, "seconds_per_minute": 2.0}
+TICK_S = 0.5
+DEFAULT_CONTROL = {"paused": False, "speed": 10.0}   # match seconds per real second
 
 
 class LocalStore:
@@ -56,45 +58,50 @@ class ModalStore:
         return self.q.get_many(100, block=False)
 
 
-def reset(store, seed: int | None = None) -> str:
-    """Start a fresh match. Returns a run id; older loops see it and exit."""
-    seed = seed if seed is not None else random.randint(1, 10_000)
-    state = sim.new_match(seed)
-    sim._event(state, "kickoff", None,
-               f"Kick-off: {state['home']['name']} v {state['away']['name']}.")
-    run_id = f"{seed}-{time.time():.0f}"
+def publish(store, rp: replay.Replay, t: float, notes: list[dict]):
+    snap = rp.snapshot(t)
+    if notes:
+        snap["events"] = sorted(snap["events"] + [n for n in notes if n["t"] <= t],
+                                key=lambda e: e["t"])[-40:]
+    store.put("state", snap)
+    return snap
+
+
+def reset(store, start_minute: float = 0) -> str:
+    """Start the replay from the top. Returns a run id; older loops see it and exit."""
+    rp = replay.load()
+    run_id = f"{rp.match_id}-{time.time():.3f}"
     store.drain_commands()
-    store.put("state", state)
     store.put("control", dict(DEFAULT_CONTROL))
+    store.put("clock", rp.start_t + start_minute * 60)
+    store.put("notes", [])
     store.put("run_id", run_id)
+    publish(store, rp, rp.start_t + start_minute * 60, [])
     return run_id
 
 
-def tick(store, rng: random.Random) -> dict:
-    """Apply queued commands, then advance one minute unless paused."""
-    state = store.get("state")
-    control = store.get("control") or dict(DEFAULT_CONTROL)
-    for cmd in store.drain_commands():
-        if cmd.get("action") == "intervene":
-            if not sim.apply_intervention(state, cmd["iv"], log=True):
-                sim._event(state, "info", None, "That change isn't possible right now.")
-    if not control.get("paused") and not state["finished"]:
-        sim.step(state, rng, log=True)
-        if state["minute"] % commentary.ANALYST_EVERY == 0:
-            state["events"].append(commentary.analysis(state))
-    store.put("state", state)
-    return state
-
-
-def run_loop(store, run_id: str, max_seconds: float = 3600):
-    """Blocking loop. Exits when the match ends, is replaced, or times out."""
-    rng = random.Random(run_id)
+def run_loop(store, run_id: str, max_seconds: float = 3 * 3600):
+    """Blocking loop. Exits when replaced or timed out; idles at full time."""
+    rp = replay.load()
+    t = store.get("clock") or rp.start_t
+    notes = store.get("notes") or []
     t0 = time.time()
     while time.time() - t0 < max_seconds:
         if store.get("run_id") != run_id:
             return
-        state = tick(store, rng)
-        if state["finished"]:
-            return
-        spm = (store.get("control") or DEFAULT_CONTROL).get("seconds_per_minute", 2.0)
-        time.sleep(max(0.2, float(spm)))
+        control = store.get("control") or DEFAULT_CONTROL
+        for cmd in store.drain_commands():
+            if cmd.get("action") == "seek":
+                t = rp.start_t + float(cmd["minute"]) * 60
+                notes = [n for n in notes if n["t"] <= t]
+        prev = t
+        if not control.get("paused") and t < rp.end_t:
+            t = min(rp.end_t, t + TICK_S * float(control.get("speed", 10)))
+        # Analyst note each time the clock crosses a multiple of ANALYST_EVERY minutes.
+        step = commentary.ANALYST_EVERY * 60
+        if int(t // step) > int(prev // step) and t > rp.start_t + 60:
+            notes.append(commentary.analysis(rp.snapshot(int(t // step) * step)))
+            store.put("notes", notes)
+        store.put("clock", t)
+        publish(store, rp, t, notes)
+        time.sleep(TICK_S)

@@ -1,4 +1,4 @@
-"""Commentary: templated by default, with a hook for an LLM (e.g. vLLM on a Modal GPU).
+"""Analyst notes: templated by default, with a hook for an LLM (e.g. vLLM on a Modal GPU).
 
 Set MATCHROOM_LLM_URL to any OpenAI-compatible /v1 base URL (a Modal vLLM
 server works out of the box) and MATCHROOM_LLM_MODEL to the served model name.
@@ -11,36 +11,28 @@ import json
 import os
 import urllib.request
 
-from . import sim
-
 ANALYST_EVERY = 10  # minutes
 
 
-def _fatigue_line(state: dict) -> str:
-    bits = []
-    for side in ("home", "away"):
-        t = state[side]
-        ps = [p for p in sim.on_pitch(t) if p["pos"] != "GK"]
-        top = max(ps, key=lambda p: p["fatigue"])
-        avg = sum(p["fatigue"] for p in ps) / len(ps)
-        bits.append(f"{t['name']} average fatigue {avg:.0f}, most tired #{top['num']} "
-                    f"{top['name']} at {top['fatigue']:.0f}")
-    return "; ".join(bits) + "."
-
-
-def templated_analysis(state: dict) -> str:
-    h, a = state["home"], state["away"]
-    poss = state["possession"]
-    tot = max(1, poss["home"] + poss["away"])
-    hp = 100 * poss["home"] / tot
-    hs, as_ = sim.team_strength(h), sim.team_strength(a)
-    lines = [f"{state['minute']}': {h['name']} {h['goals']}-{a['goals']} {a['name']}, "
-             f"{hp:.0f}% possession for {h['name']}. {_fatigue_line(state)}"]
-    for t, ts, os_ in ((h, hs, as_), (a, as_, hs)):
-        if t["press"] == 2 and ts["avg_fatigue"] > 55:
-            lines.append(f"{t['name']} are still pressing high on tired legs; space is opening behind them.")
-        if ts["attack"] > os_["defense"] + 4:
-            lines.append(f"{t['name']}'s front line has the edge right now.")
+def facts(snap: dict) -> str:
+    h, a = snap["home"], snap["away"]
+    lines = [f"{snap['clock']}: {h['name']} {h['goals']}-{a['goals']} {a['name']}."]
+    mom = snap["momentum"][-10:]
+    if mom:
+        he = sum(m["home_epv"] for m in mom)
+        ae = sum(m["away_epv"] for m in mom)
+        lead = h["name"] if he > ae else a["name"]
+        lines.append(f"Over the last {len(mom)} min {lead} have added more threat "
+                     f"(possession value {he:+.2f} v {ae:+.2f}).")
+    for t in (h, a):
+        if t["block"]:
+            lines.append(f"{t['name']} are defending in a {t['block']}.")
+        tired = sorted((p for p in t["players"] if p["on_pitch"] and p.get("pct_of_season")),
+                       key=lambda p: p["pct_of_season"])[:2]
+        if tired:
+            lines.append(f"{t['name']}'s biggest drop-off: " + ", ".join(
+                f"#{p['num']} {p['name']} at {p['pct_of_season']}% of season running level"
+                for p in tired) + ".")
     return " ".join(lines)
 
 
@@ -67,9 +59,9 @@ def _llm(prompt: str) -> str | None:
         return None
 
 
-def analysis(state: dict) -> dict:
+def analysis(snap: dict) -> dict:
     """An analyst note for the feed. LLM if configured, template otherwise."""
-    facts = templated_analysis(state)
-    text = _llm("Match facts: " + facts + " What is the key tactical or fatigue story?")
-    return {"minute": state["minute"], "type": "analysis", "team": None, "player": None,
-            "text": text or facts, "source": "llm" if text else "template"}
+    f = facts(snap)
+    text = _llm("Match facts: " + f + " What is the key tactical or fatigue story?")
+    return {"t": snap["t"], "type": "analysis", "team": None,
+            "text": text or f, "source": "llm" if text else "template"}

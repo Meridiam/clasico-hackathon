@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel
 
-from . import engine, sim, whatif
+from . import engine, replay, whatif
 
 STATIC = Path(__file__).parent / "static"
 
@@ -37,15 +37,12 @@ def local_backend() -> Backend:
 
 
 class Control(BaseModel):
-    action: str  # pause | resume | restart | speed
+    action: str  # pause | resume | restart | speed | seek
     value: float | None = None
 
 
-class Intervene(BaseModel):
-    iv: dict
-
-
 class WhatIf(BaseModel):
+    side: str = "home"
     scenarios: list[dict] | None = None  # [{label, iv}]; defaults to suggestions
     rollouts: int = 400
     batch: int = 50
@@ -63,6 +60,9 @@ def create_app(backend: Backend) -> FastAPI:
         if store.get("state") is None:
             backend.start_loop(engine.reset(store))
 
+    def clock() -> float:
+        return store.get("clock") or replay.load().start_t
+
     @app.get("/", response_class=HTMLResponse)
     def index():
         return (STATIC / "index.html").read_text()
@@ -70,9 +70,7 @@ def create_app(backend: Backend) -> FastAPI:
     @app.get("/api/state")
     def state():
         ensure_match()
-        s = store.get("state")
-        return {"state": sim.public_view(s), "control": store.get("control"),
-                "whatifs": sim.suggest_whatifs(s), "mode": backend.label}
+        return {"state": store.get("state"), "control": store.get("control"), "mode": backend.label}
 
     @app.get("/api/stream")
     async def stream():
@@ -81,15 +79,12 @@ def create_app(backend: Backend) -> FastAPI:
         async def gen():
             last = None
             while True:
-                s = await asyncio.to_thread(store.get, "state")
-                c = await asyncio.to_thread(store.get, "control")
-                key = (s["minute"], len(s["events"]), json.dumps(c), s["home"]["subs_left"],
-                       s["home"]["press"])
+                s, c = await asyncio.to_thread(lambda: (store.get("state"), store.get("control")))
+                key = (s["t"], len(s["events"]), json.dumps(c))
                 if key != last:
                     last = key
-                    yield _sse({"state": sim.public_view(s), "control": c,
-                                "whatifs": sim.suggest_whatifs(s), "mode": backend.label})
-                await asyncio.sleep(0.4)
+                    yield _sse({"state": s, "control": c, "mode": backend.label})
+                await asyncio.sleep(0.25)
 
         return StreamingResponse(gen(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache"})
@@ -99,21 +94,24 @@ def create_app(backend: Backend) -> FastAPI:
         ensure_match()
         c = dict(store.get("control") or engine.DEFAULT_CONTROL)
         if body.action == "restart":
-            backend.start_loop(engine.reset(store, int(body.value) if body.value else None))
+            backend.start_loop(engine.reset(store))
+            return {"ok": True}
+        if body.action == "seek" and body.value is not None:
+            store.push_command({"action": "seek", "minute": float(body.value)})
             return {"ok": True}
         if body.action == "pause":
             c["paused"] = True
         elif body.action == "resume":
             c["paused"] = False
         elif body.action == "speed" and body.value:
-            c["seconds_per_minute"] = max(0.2, float(body.value))
+            c["speed"] = max(1.0, float(body.value))
         store.put("control", c)
         return {"ok": True, "control": c}
 
-    @app.post("/api/intervene")
-    def intervene(body: Intervene):
-        store.push_command({"action": "intervene", "iv": body.iv})
-        return {"ok": True}
+    @app.get("/api/whatifs")
+    def whatifs(side: str = "home"):
+        ensure_match()
+        return replay.load().suggest_whatifs(clock(), side)
 
     @app.post("/api/whatif")
     async def run_whatif(body: WhatIf):
@@ -123,15 +121,23 @@ def create_app(backend: Backend) -> FastAPI:
             c = dict(store.get("control") or engine.DEFAULT_CONTROL)
             c["paused"] = True
             store.put("control", c)
-            return store.get("state")
+            return clock()
 
-        s = await asyncio.to_thread(freeze)
-        scenarios = body.scenarios or sim.suggest_whatifs(s)
+        t = await asyncio.to_thread(freeze)
+        rp = replay.load()
+        sim_state = rp.to_sim_state(t)
+        scenarios = body.scenarios or rp.suggest_whatifs(t, body.side)
         rollouts = max(10, min(body.rollouts, 5000))
 
         async def gen():
-            async for msg in whatif.stream_whatif(backend.runner, s, scenarios, rollouts,
+            async for msg in whatif.stream_whatif(backend.runner, sim_state, scenarios, rollouts,
                                                   max(5, body.batch)):
+                if msg["type"] == "start":
+                    msg["side"] = body.side
+                    msg["scenarios"] = scenarios
+                if msg["type"] == "done":
+                    # The replay knows the future: show what really happened next.
+                    msg["actual"] = rp.actual_curve(t)
                 yield _sse(msg)
 
         return StreamingResponse(gen(), media_type="text/event-stream",
