@@ -80,7 +80,7 @@ def create_app(backend: Backend) -> FastAPI:
             last = None
             while True:
                 s, c = await asyncio.to_thread(lambda: (store.get("state"), store.get("control")))
-                key = (s["t"], len(s["events"]), json.dumps(c))
+                key = (s["t"], json.dumps(s["events"][-10:]), json.dumps(c))
                 if key != last:
                     last = key
                     yield _sse({"state": s, "control": c, "mode": backend.label})
@@ -107,6 +107,10 @@ def create_app(backend: Backend) -> FastAPI:
             c["speed"] = max(1.0, float(body.value))
         store.put("control", c)
         return {"ok": True, "control": c}
+
+    @app.get("/api/moments")
+    def moments():
+        return replay.load().key_moments()
 
     @app.get("/api/whatifs")
     def whatifs(side: str = "home"):

@@ -10,6 +10,7 @@ Modal Function so the web endpoint stays stateless.
 from __future__ import annotations
 
 import queue
+import threading
 import time
 
 from . import commentary, replay
@@ -80,6 +81,22 @@ def reset(store, start_minute: float = 0) -> str:
     return run_id
 
 
+def _add_note(store, rp: replay.Replay, t: float, notes: list[dict]):
+    snap = rp.snapshot(t)
+    n = commentary.note(snap)
+    notes.append(n)
+    store.put("notes", notes)
+    if commentary.llm_available():
+        # Upgrade the note with the model in the background so the replay never stalls.
+        def upgrade():
+            text = commentary.llm_text(commentary.prompt_for(snap, snap["events"]))
+            if text:
+                n.update(text=text, source="llm", model=commentary.LLM_LABEL)
+                store.put("notes", notes)
+
+        threading.Thread(target=upgrade, daemon=True).start()
+
+
 def run_loop(store, run_id: str, max_seconds: float = 3 * 3600):
     """Blocking loop. Exits when replaced or timed out; idles at full time."""
     rp = replay.load()
@@ -97,11 +114,11 @@ def run_loop(store, run_id: str, max_seconds: float = 3 * 3600):
         prev = t
         if not control.get("paused") and t < rp.end_t:
             t = min(rp.end_t, t + TICK_S * float(control.get("speed", 10)))
-        # Analyst note each time the clock crosses a multiple of ANALYST_EVERY minutes.
+        # Analyst note every ANALYST_EVERY minutes and right after each goal.
         step = commentary.ANALYST_EVERY * 60
-        if int(t // step) > int(prev // step) and t > rp.start_t + 60:
-            notes.append(commentary.analysis(rp.snapshot(int(t // step) * step)))
-            store.put("notes", notes)
+        goal = any(e["type"] == "goal" and prev < e["t"] <= t for e in rp.timeline)
+        if t > prev and t > rp.start_t + 60 and (int(t // step) > int(prev // step) or goal):
+            _add_note(store, rp, t, notes)
         store.put("clock", t)
         publish(store, rp, t, notes)
         time.sleep(TICK_S)

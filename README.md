@@ -70,19 +70,30 @@ browser ──SSE──> web (FastAPI, modal_app.web)
 | `matchroom/static/index.html` | Single page: tracking replay, momentum strip, commentary feed, what-if panel, squad fatigue table. |
 | `modal_app.py` | Modal wiring. |
 
-## Plugging in an LLM
+## Live commentary from an LLM on a Modal GPU
 
-Commentary is templated for now. To use a model, serve any OpenAI-compatible endpoint
-(for example Modal's vLLM example on a GPU) and set:
+On Modal, `Commentator` serves `Qwen/Qwen2.5-3B-Instruct` with vLLM on an L4 GPU. Every 5
+match minutes and right after each goal, the replay loop sends it the live facts (score,
+possession value, defensive blocks, who's dropping off their season running level, recent
+events) and it writes a short tactical note for the feed (marked ✦ with the model name).
 
-```bash
-export MATCHROOM_LLM_URL=https://<your-vllm-endpoint>/v1
-export MATCHROOM_LLM_MODEL=<served model name>
-```
+- A templated note is posted instantly and upgraded in place when the model answers, so the
+  replay never waits on the GPU. The first note after a cold start takes a minute or two
+  while the model loads.
+- `MATCHROOM_GPU_LLM=0 modal serve modal_app.py` turns the GPU off (templated notes only).
+  `MATCHROOM_LLM_MODEL` and `MATCHROOM_LLM_GPU` change the model and GPU.
+- Locally, set `MATCHROOM_LLM_URL` to any OpenAI-compatible `/v1` endpoint to get the same
+  notes; without it you get templated notes.
 
-Analyst notes then come from the model (marked ✦ in the feed). If the call fails or takes
-over 4 seconds, the template is used, so the demo never stalls. On Modal, pass these via
-`env=` or a Secret on the `run_match` function.
+## Two-minute demo path
+
+1. Click **Legs going: 4 players flagged (56')**. The replay jumps there and pauses; orange
+   rings and the feed show who's running 15%+ below their season level.
+2. Switch **Manage** to Adelaide United and click **What if subbed?** on a tired player (or
+   **Pause & simulate** for hold / subs / press higher / sit deeper). The rollouts fan out
+   (Sandboxes on Modal) and the curves fill in live.
+3. The white dotted line shows what really happened. Resume to watch it play out, with the
+   GPU commentator calling it.
 
 ## How fatigue is measured
 

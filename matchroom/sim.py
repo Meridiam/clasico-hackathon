@@ -11,7 +11,7 @@ import copy
 import math
 import random
 
-MATCH_MINUTES = 90
+MATCH_MINUTES = 94  # includes typical stoppage time
 PITCH_W, PITCH_H = 105.0, 68.0
 
 # 4-3-3. Coordinates are for a team attacking left -> right, as pitch fractions.
@@ -234,7 +234,7 @@ def step(state: dict, rng: random.Random, log: bool = True, auto_home: bool = Fa
     hs, as_ = team_strength(h), team_strength(a)
 
     # Possession: midfield quality + pressing, pressing costs more when tired.
-    edge = (hs["attack"] - as_["attack"]) / 12 + 0.25 * (h["press"] - a["press"])
+    edge = (hs["attack"] - as_["attack"]) / 12 + 0.12 * (h["press"] - a["press"])
     p_home = 1 / (1 + math.exp(-edge))
     att_side = "home" if rng.random() < p_home else "away"
     state["possession"][att_side] += 1
@@ -249,6 +249,13 @@ def step(state: dict, rng: random.Random, log: bool = True, auto_home: bool = Fa
     p_shot = 0.21 * ratio ** 3 * (1 + 0.12 * att["press"])
     if dfn["press"] == 2 and dts["avg_fatigue"] > 55:
         p_shot *= 1 + (dts["avg_fatigue"] - 55) / 60
+    # Game state: trailing teams push and leading teams sit on it, more so late on.
+    lead = att["goals"] - dfn["goals"]
+    if lead:
+        urgency = 0.5 + state["minute"] / MATCH_MINUTES
+        p_shot *= (1 - 0.1 * urgency) if lead > 0 else (1 + 0.35 * urgency)
+    # More goals are scored late in matches (open games, tired legs, subs).
+    p_shot *= 0.75 + 0.6 * state["minute"] / MATCH_MINUTES
     bx = 0.75 if att_side == "home" else 0.25
     ball = {"x": bx + rng.uniform(-0.15, 0.15), "y": rng.uniform(0.15, 0.85), "team": att_side}
 

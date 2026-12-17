@@ -11,7 +11,7 @@ import json
 import os
 import urllib.request
 
-ANALYST_EVERY = 10  # minutes
+ANALYST_EVERY = 5  # minutes; also after every goal
 
 
 def facts(snap: dict) -> str:
@@ -27,7 +27,8 @@ def facts(snap: dict) -> str:
     for t in (h, a):
         if t["block"]:
             lines.append(f"{t['name']} are defending in a {t['block']}.")
-        tired = sorted((p for p in t["players"] if p["on_pitch"] and p.get("pct_of_season")),
+        tired = sorted((p for p in t["players"] if p["on_pitch"] and p.get("pct_of_season")
+                        and p["pct_of_season"] < 95),
                        key=lambda p: p["pct_of_season"])[:2]
         if tired:
             lines.append(f"{t['name']}'s biggest drop-off: " + ", ".join(
@@ -36,32 +37,63 @@ def facts(snap: dict) -> str:
     return " ".join(lines)
 
 
-def _llm(prompt: str) -> str | None:
+SYSTEM = ("You are a live football co-commentator with a tactics and sports-science eye. "
+          "Given match facts, say the one thing a coach should notice right now in at most two "
+          "short sentences. Use only the facts given; no invented names or numbers.")
+
+# A callable(messages) -> str that runs the model. On Modal this is set to a GPU-backed
+# vLLM class (see modal_app.py); locally MATCHROOM_LLM_URL can point at any
+# OpenAI-compatible server. Neither set means templated notes only.
+_llm_fn = None
+
+
+def set_llm(fn, label: str):
+    global _llm_fn, LLM_LABEL
+    _llm_fn, LLM_LABEL = fn, label
+
+
+LLM_LABEL = os.environ.get("MATCHROOM_LLM_MODEL", "LLM")
+
+
+def _messages(prompt: str) -> list[dict]:
+    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}]
+
+
+def _http_llm(messages: list[dict]) -> str | None:
     url = os.environ.get("MATCHROOM_LLM_URL")
     if not url:
         return None
-    body = {
-        "model": os.environ.get("MATCHROOM_LLM_MODEL", "Qwen/Qwen3-4B-Instruct-2507"),
-        "messages": [
-            {"role": "system", "content": "You are a sharp football tactics analyst. "
-                                          "Two sentences max, grounded only in the data given."},
-            {"role": "user", "content": prompt},
-        ],
-        "max_tokens": 120, "temperature": 0.6,
-    }
+    body = {"model": os.environ.get("MATCHROOM_LLM_MODEL", "Qwen/Qwen2.5-3B-Instruct"),
+            "messages": messages, "max_tokens": 110, "temperature": 0.7}
     req = urllib.request.Request(url.rstrip("/") + "/chat/completions",
                                  data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.loads(r.read())["choices"][0]["message"]["content"].strip()
+
+
+def llm_available() -> bool:
+    return _llm_fn is not None or bool(os.environ.get("MATCHROOM_LLM_URL"))
+
+
+def llm_text(prompt: str) -> str | None:
+    """Blocking model call; returns None on any failure. Call it off the hot path."""
     try:
-        with urllib.request.urlopen(req, timeout=4) as r:
-            return json.loads(r.read())["choices"][0]["message"]["content"].strip()
-    except Exception:
+        text = (_llm_fn or _http_llm)(_messages(prompt))
+        return text.strip().strip('"') or None if text else None
+    except Exception as e:  # never let commentary break the match
+        print(f"commentary LLM failed: {e!r}")
         return None
 
 
-def analysis(snap: dict) -> dict:
-    """An analyst note for the feed. LLM if configured, template otherwise."""
-    f = facts(snap)
-    text = _llm("Match facts: " + f + " What is the key tactical or fatigue story?")
+def prompt_for(snap: dict, recent: list[dict]) -> str:
+    lines = [facts(snap)]
+    if recent:
+        lines.append("Recent events: " + " | ".join(f"{int(e['t'] // 60)}' {e['text']}" for e in recent[-6:]))
+    return "\n".join(lines)
+
+
+def note(snap: dict) -> dict:
+    """A templated note; the engine upgrades its text with the LLM in the background."""
     return {"t": snap["t"], "type": "analysis", "team": None,
-            "text": text or f, "source": "llm" if text else "template"}
+            "text": facts(snap), "source": "template"}

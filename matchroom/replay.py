@@ -19,6 +19,7 @@ from . import sim
 REPLAY_DIR = Path(__file__).resolve().parent / "replays"
 DEFAULT_MATCH = int(os.environ.get("MATCHROOM_MATCH", "1996435"))
 
+SIM_FATIGUE_SCALE = 0.6
 RECENT_MIN = 10          # window for "current" intensity
 FLAG_DROP = 0.15         # flag when running this far below season level
 BLOCK_LABEL = {"high_block": "high press", "medium_block": "mid block", "low_block": "low block"}
@@ -239,6 +240,23 @@ class Replay:
             "credit": self.d["credit"],
         }
 
+    def key_moments(self) -> list[dict]:
+        """Good places to jump to in a demo."""
+        out = [{"label": "Kick-off", "minute": 0}]
+        goals = [e for e in self.timeline if e["type"] == "goal"]
+        if goals:
+            out.append({"label": f"Just before the first goal ({int(goals[0]['t'] // 60)}')",
+                        "minute": max(0, int(goals[0]["t"] // 60) - 2)})
+        flags = sorted(e["t"] for e in self.timeline if e["type"] == "fatigue")
+        if len(flags) >= 4:
+            m = int(flags[3] // 60)
+            out.append({"label": f"Legs going: 4 players flagged ({m}')", "minute": m})
+        if len(goals) >= 3:
+            g = goals[-2]
+            out.append({"label": f"Before a late goal ({int(g['t'] // 60)}')",
+                        "minute": max(0, int(g["t"] // 60) - 4)})
+        return out
+
     # -------------------------------------------------------------- what-ifs
 
     def to_sim_state(self, t: float) -> dict:
@@ -264,7 +282,9 @@ class Replay:
                     "rating": round(78 + max(-4, min(4, (psv - 27.5) * 1.5))),
                     "stamina": 1.0, "bx": bx, "by": by, "x": bx, "y": by,
                     "distance_km": met["distance_km"], "sprints": met["sprints"],
-                    "fatigue": met["fatigue"], "risk": met["risk"],
+                    # Our fatigue score is tuned to flag players; the sim's scale is
+                    # gentler (a 100 there is a player who's completely spent).
+                    "fatigue": round(SIM_FATIGUE_SCALE * met["fatigue"], 1), "risk": met["risk"],
                     "on_pitch": self.on_pitch(p, t),
                     # Anyone who has already played can't come back on.
                     "minutes": max(met["minutes"], 1 if (p["start"] is not None and p["start"] <= t) else 0),
@@ -294,7 +314,7 @@ class Replay:
             for p in sorted(ps, key=lambda p: -p["fatigue"])[:3]:
                 inc = sim.best_sub_for(team, p)
                 if inc:
-                    out.append({"label": f"Sub #{p['num']} {p['name']} (fatigue {p['fatigue']:.0f}) "
+                    out.append({"label": f"Sub #{p['num']} {p['name']} (fatigue {p['fatigue'] / SIM_FATIGUE_SCALE:.0f}) "
                                          f"for #{inc['num']} {inc['name']}",
                                 "iv": {"type": "sub", "team": side, "out": p["id"], "in": inc["id"]}})
         for lvl in (2, 0):
